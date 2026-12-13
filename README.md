@@ -181,3 +181,7 @@ python -m PyInstaller --noconfirm --onefile --windowed --name JsonAnalyzer --hid
 GitHub: [zwl159357](https://github.com/zwl159357)
 
 如果这个项目对你有帮助，欢迎在 GitHub 上点亮 Star。
+
+## V2.1 高级搜索
+
+新增独立搜索页，支持全部或选中文件、键名/键值/键路径/全局、精确/子串/正则匹配及大小写选项。路径采用 `data['users'][0]['name']` 格式。值搜索仅匹配标量文本；搜索已导入的数据，不包含编辑器未保存的修改。双击查看详情，工具栏导出全部匹配结果（界面最多展示 5000 条）。

@@ -5,7 +5,7 @@ from tkinter import ttk, filedialog, messagebox
 import json, csv
 from pathlib import Path
 from collections import Counter, defaultdict
-from Json_Proc import JsonAnalyzer, compare, kind
+from Json_Proc import JsonAnalyzer, compare, kind, search_json
 
 
 # 将 Python 值序列化为 JSON 文本，保留中文字符。
@@ -17,7 +17,7 @@ class App:
     # 初始化窗口、应用状态以及全部控件。
     def __init__(self, root):
         self.root = root
-        root.title('JSON Analyzer V2.0')
+        root.title('JSON Analyzer V2.1')
         root.geometry('1100x720')
         root.minsize(780, 500)
         # 以绝对路径为键缓存原始数据和分析报告，避免重复导入。
@@ -79,7 +79,75 @@ class App:
         # 初始化当前报表和差异结果，应用浅色主题。
         self.current_report=None
         self.diff_rows=[]
+        self.create_search_page()
         self.theme(False)
+
+    # 高级搜索独立于原来的统计过滤，直接遍历已导入的原始 JSON。
+    def create_search_page(self):
+        page = ttk.Frame(self.tabs, padding=8)
+        self.tabs.add(page, text='高级搜索')
+        self.advanced_page = page
+        self.search_rows = []
+        self.search_headers = ('文件', '路径', '键名', '键值', '类型', '匹配字段')
+        self.query = tk.StringVar()
+        self.target = tk.StringVar(value='全局')
+        self.match_mode = tk.StringVar(value='模糊')
+        self.scope = tk.StringVar(value='全部文件')
+        self.case_sensitive = tk.BooleanVar(value=False)
+        self.search_info = tk.StringVar(value='请输入关键词')
+        bar = ttk.Frame(page); bar.pack(fill='x')
+        for label, var, options in [('范围', self.scope, ('全部文件','选中文件')), ('字段', self.target, ('全局','键名','键值','键路径')), ('方式', self.match_mode, ('模糊','精确','正则'))]:
+            ttk.Label(bar, text=label).pack(side='left')
+            ttk.Combobox(bar, textvariable=var, values=options, state='readonly', width=9).pack(side='left', padx=3)
+        ttk.Checkbutton(bar, text='区分大小写', variable=self.case_sensitive).pack(side='left')
+        line = ttk.Frame(page); line.pack(fill='x', pady=5)
+        entry = ttk.Entry(line, textvariable=self.query); entry.pack(side='left', fill='x', expand=True)
+        entry.bind('<Return>', lambda event: self.run_search())
+        ttk.Button(line, text='搜索', command=self.run_search).pack(side='left')
+        ttk.Button(line, text='清空结果', command=self.clear_search).pack(side='left')
+        ttk.Label(page, textvariable=self.search_info).pack(anchor='w')
+        self.search_table = self.make_table(page, self.search_headers, (180,280,100,200,80,100))
+        self.search_table.bind('<Double-1>', self.show_search_result)
+
+    def clear_search(self):
+        self.search_rows = []
+        self.search_table.delete(*self.search_table.get_children())
+        self.search_info.set('请输入关键词')
+
+    def run_search(self):
+        self.clear_search()
+        try:
+            if not self.query.get():
+                raise ValueError('请输入搜索关键词')
+            if not self.files:
+                raise ValueError('请先导入 JSON 文件')
+            paths = list(self.files)
+            if self.scope.get() == '选中文件':
+                selected = self.listbox.curselection()
+                if not selected:
+                    raise ValueError('请在左侧选择文件')
+                paths = [self.listbox.get(selected[0])]
+            # 每条结果保留完整文件路径和真实 JSON 路径，供导出及详情使用。
+            for p in paths:
+                for path, key, value, typ, hits in search_json(self.files[p], self.query.get(), self.target.get(), self.match_mode.get(), self.case_sensitive.get()):
+                    self.search_rows.append((p, path, key if key is not None else '', dump(value), typ, hits))
+            # 限制界面展示数量，完整结果仍可通过原有导出按钮保存。
+            for i, row in enumerate(self.search_rows[:5000]):
+                self.search_table.insert('', 'end', iid=str(i), values=tuple(v[:500] for v in row))
+            self.search_info.set(f'匹配 {len(self.search_rows)} 条；显示前 {min(5000,len(self.search_rows))} 条；双击查看详情，工具栏可导出全部结果')
+        except Exception as e:
+            self.clear_search()
+            messagebox.showerror('搜索失败', str(e))
+
+    def show_search_result(self, event):
+        item = self.search_table.identify_row(event.y)
+        if not item:
+            return
+        row = self.search_rows[int(item)]
+        window = tk.Toplevel(self.root); window.title('搜索结果详情'); window.geometry('750x450')
+        text = tk.Text(window, wrap='word'); text.pack(fill='both', expand=True)
+        text.insert('1.0', '\n\n'.join(f'{k}：{v}' for k,v in zip(self.search_headers,row)))
+        text.configure(state='disabled')
 
     # 通用表格工厂：根据列名、宽度及是否需要树形列创建控件。
     def make_table(self,parent,cols,widths,tree=False):
@@ -191,6 +259,8 @@ class App:
         # 根据当前选项卡选择导出差异或完整统计报表；搜索不影响导出范围。
         isdiff=self.tabs.index(self.tabs.select())==3
         rows=self.diff_rows if isdiff else self.rows; headers=['变化','路径','原值','新值'] if isdiff else ['项目','次数','类型']
+        if self.tabs.select() == str(self.advanced_page):
+            rows, headers = self.search_rows, self.search_headers
         p=filedialog.asksaveasfilename(defaultextension='.xlsx',filetypes=[('Excel','*.xlsx'),('CSV','*.csv'),('JSON','*.json'),('TXT','*.txt')])
         if not p:return
         try:
@@ -217,6 +287,7 @@ class App:
         except Exception as e:messagebox.showerror('导出失败',str(e))
     # 清除缓存、文件列表、树、编辑器及差异结果，然后刷新全局统计。
     def clear(self):
+        self.clear_search()
         self.files.clear(); self.reports.clear(); self.listbox.delete(0,'end'); self.tree.delete(*self.tree.get_children()); self.editor.delete('1.0','end'); self.diff_rows=[]; self.diff_table.delete(*self.diff_table.get_children()); self.aggregate()
     # 无参数时切换主题；传入布尔值时使用指定主题。
     def theme(self,state=None):

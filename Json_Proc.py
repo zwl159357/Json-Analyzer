@@ -102,3 +102,41 @@ def compare(a, b):
     # 从根路径开始递归，最终返回累计的差异。
     walk(a,b,'data')
     return rows
+
+
+def search_json(data, query, target='全局', mode='模糊', case_sensitive=False):
+    """遍历原始 JSON，逐个返回 (路径, 键名, 值, 类型, 匹配字段)。
+
+    模糊表示子串匹配；精确表示整个文本相等；正则使用 search。
+    字符串按原文搜索，其他标量按 JSON 文本搜索，容器不参与值搜索。
+    """
+    import re
+    if not query:
+        raise ValueError('请输入搜索关键词')
+    if target not in ('全局', '键名', '键值', '键路径') or mode not in ('模糊', '精确', '正则'):
+        raise ValueError('无效搜索选项')
+    # 正则只编译一次；普通匹配使用 casefold 统一大小写。
+    pattern = re.compile(query, 0 if case_sensitive else re.IGNORECASE) if mode == '正则' else None
+    needle = query if case_sensitive else query.casefold()
+    def matches(text):
+        if pattern is not None:
+            return pattern.search(text) is not None
+        text = text if case_sensitive else text.casefold()
+        return text == needle if mode == '精确' else needle in text
+    # 数组使用真实索引而不是 [*]，方便定位每一个匹配项。
+    stack = [('data', None, data)]
+    while stack:
+        path, key, value = stack.pop()
+        fields = {'键路径': path}
+        if key is not None:
+            fields['键名'] = key
+        if not isinstance(value, (dict, list)):
+            fields['键值'] = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+        hits = [name for name, text in fields.items() if target in ('全局', name) and matches(text)]
+        if hits:
+            yield path, key, value, kind(value), ', '.join(hits)
+        # 反向入栈，保持原始文件顺序；数组元素本身没有键名。
+        if isinstance(value, dict):
+            stack.extend((f'{path}[{k!r}]', k, v) for k, v in reversed(list(value.items())))
+        elif isinstance(value, list):
+            stack.extend((f'{path}[{i}]', None, value[i]) for i in range(len(value)-1, -1, -1))
