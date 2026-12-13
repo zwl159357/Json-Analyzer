@@ -1,0 +1,24 @@
+# Python 缓存
+__pycache__/
+*.pyc
+
+# 虚拟环境
+.venv/
+venv/
+
+# 打包产物
+build/
+dist/
+*.exe
+*.spec
+
+# 编辑器配置
+.vscode/
+.idea/
+
+# 敏感配置
+.env
+
+# 系统文件
+Thumbs.db
+.DS_Store
